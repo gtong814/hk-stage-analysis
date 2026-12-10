@@ -1,16 +1,13 @@
 import json
 import os
-import io
 import time
-import requests
+import akshare as ak
 import yfinance as yf
 import pandas as pd
 import numpy as np
 
-# 港交所官方港股通合資格證券名單 (Excel 下載連結)
-HKEX_SOUTHBOUND_URL = "https://www.hkex.com.hk/eng/csm/ws/GetEligibleStocks.ashx?type=SOUTHBOUND&lang=tc"
+CACHE_LIST_PATH = "data/southbound_list.json"
 
-# 備用核心港股通代表名單（若港交所網站連線超時則自動啟用）
 FALLBACK_STOCKS = [
     {"ticker": "0700.HK", "name": "騰訊控股"}, {"ticker": "9988.HK", "name": "阿里巴巴-W"},
     {"ticker": "3690.HK", "name": "美團-W"}, {"ticker": "1810.HK", "name": "小米集團-W"},
@@ -29,36 +26,45 @@ FALLBACK_STOCKS = [
     {"ticker": "0291.HK", "name": "華潤啤酒"}, {"ticker": "9633.HK", "name": "農夫山泉"},
 ]
 
-import akshare as ak
-
 def get_southbound_list():
-    """透過 AkShare 獲取完整港股通（滬深港通南向）成分股名單"""
-    try:
-        # 獲取港股通成分股（包含滬港通與深港通）
-        df_ggt = ak.stock_hk_ggt_components_em()
-        stocks = []
-        seen = set()
-        for _, row in df_ggt.iterrows():
-            code = str(row['代码']).strip().zfill(5)
-            # 港股通股票代碼在東方財富格式為 5 位數（如 00700），轉為 Yahoo Finance 的 4 位數（0700.HK）
-            if code.startswith("0") and len(code) == 5:
-                yf_code = code[1:] + ".HK"
-            else:
-                yf_code = code + ".HK"
+    """優先抓取最新完整港股通名單（附重試），失敗時讀取本地快取名單，絕不輕易掉回 30 隻"""
+    for attempt in range(3):
+        try:
+            df_ggt = ak.stock_hk_ggt_components_em()
+            stocks = []
+            seen = set()
+            for _, row in df_ggt.iterrows():
+                code = str(row['代码']).strip().zfill(5)
+                if code.startswith("0") and len(code) == 5:
+                    yf_code = code[1:] + ".HK"
+                else:
+                    yf_code = code + ".HK"
+                
+                name = str(row['名称']).strip()
+                if yf_code not in seen:
+                    seen.add(yf_code)
+                    stocks.append({"ticker": yf_code, "name": name})
             
-            name = str(row['名称']).strip()
-            if yf_code not in seen:
-                seen.add(yf_code)
-                stocks.append({"ticker": yf_code, "name": name})
-        
-        if len(stocks) > 100:
-            print(f"成功獲取完整港股通名單，共 {len(stocks)} 隻證券！")
-            return stocks
-    except Exception as e:
-        print(f"完整名單抓取失敗 ({e})，回退至 30 隻核心名單")
-    
-    return FALLBACK_STOCKS
+            if len(stocks) > 200:
+                print(f"成功獲取完整港股通名單，共 {len(stocks)} 隻！已更新本地快取。")
+                os.makedirs("data", exist_ok=True)
+                with open(CACHE_LIST_PATH, "w", encoding="utf-8") as f:
+                    json.dump(stocks, f, ensure_ascii=False, indent=2)
+                return stocks
+        except Exception as e:
+            print(f"第 {attempt+1} 次抓取完整名單失敗 ({e})，等待 5 秒後重試...")
+            time.sleep(5)
 
+    # 若外部 API 暫時無法連線，讀取本地已保存的 500+ 隻快取名單
+    if os.path.exists(CACHE_LIST_PATH):
+        with open(CACHE_LIST_PATH, "r", encoding="utf-8") as f:
+            cached = json.load(f)
+            if len(cached) > 100:
+                print(f"改用本地快取的港股通名單，共 {len(cached)} 隻。")
+                return cached
+
+    print("無本地快取且外部超時，暫用 30 隻核心名單。")
+    return FALLBACK_STOCKS
 
 def calculate_stage_metrics(df, hsi_close):
     df['MA10'] = df['Close'].rolling(10).mean()
@@ -95,7 +101,6 @@ def calculate_stage_metrics(df, hsi_close):
         if c >= high_52w * 0.85 and c > low_52w * 1.25: score += 1
         scores.append(min(score, 10))
 
-        # 細分階段：2A (剛突破第2階段), 2 (上升趨勢), 3 (做頭), 4 (下跌), 1 (築底)
         prev_c = df['Close'].iloc[i-1]
         prev_ma30 = df['MA30'].iloc[i-1]
         if c > ma30 and slope > 0:
@@ -118,13 +123,11 @@ def main():
     os.makedirs("data", exist_ok=True)
     stock_list = get_southbound_list()
     
-    # 抓取恒生指數作為基準
     hsi = yf.download("^HSI", period="3y", interval="1wk", progress=False)['Close']
     if isinstance(hsi, pd.DataFrame):
         hsi = hsi.iloc[:, 0]
 
     output = {}
-    # 分批下載（每批 50 隻，避免 Yahoo Finance 限制與節省時間）
     batch_size = 50
     for start in range(0, len(stock_list), batch_size):
         batch = stock_list[start:start + batch_size]
@@ -145,7 +148,7 @@ def main():
                 if len(df) < 55:
                     continue
                 df = calculate_stage_metrics(df, hsi)
-                recent = df.tail(65) # 保留最近 65 週供圖表渲染
+                recent = df.tail(65)
 
                 candles = []
                 for idx, row in recent.iterrows():
@@ -182,7 +185,7 @@ def main():
         time.sleep(1)
 
     with open("data/stocks.json", "w", encoding="utf-8") as f:
-        json.dump(output, f, ensure_ascii=False, separators=(',', ':')) # 壓縮 JSON 體積加快網頁載入
+        json.dump(output, f, ensure_ascii=False, separators=(',', ':'))
     print(f"完成！共儲存 {len(output)} 隻港股通股票數據。")
 
 if __name__ == "__main__":
