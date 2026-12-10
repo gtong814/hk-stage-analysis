@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HK StageAnalysis - 港股通階段分析儀表板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #f8fafc; }
+    .sata-cell { transition: all 0.2s; }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <!-- 頂部導覽列（還原截圖風格 + 港股通搜尋與選股器） -->
+  <header class="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-20">
+    <div class="flex items-center gap-6">
+      <div class="text-blue-600 font-bold text-xl tracking-tight flex items-center gap-1.5 cursor-pointer" onclick="switchView('chart')">
+        <span>📈</span> <span>StageAnalysis <span class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-semibold">港股通 Southbound</span></span>
+      </div>
+      <nav class="flex items-center gap-4 text-xs font-bold text-slate-600">
+        <button id="navChart" onclick="switchView('chart')" class="text-blue-600 border-b-2 border-blue-600 pb-1">個股深度分析</button>
+        <button id="navScreener" onclick="switchView('screener')" class="hover:text-blue-600 pb-1 flex items-center gap-1">
+          港股通選股器 (SCREENER) <span id="stockCountBadge" class="bg-emerald-100 text-emerald-700 px-1.5 py-0.2 rounded-full text-[10px]">--</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- 港股通快速搜尋框 -->
+    <div class="relative w-full sm:w-72">
+      <input id="searchInput" type="text" placeholder="搜尋港股通代號或名稱 (例: 0700 / 騰訊)..." 
+             class="w-full border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <span class="absolute right-2.5 top-1.5 text-slate-400 text-xs">🔍</span>
+      <div id="searchDropdown" class="hidden absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-64 overflow-y-auto z-30 text-xs"></div>
+    </div>
+  </header>
+
+  <!-- 視圖 1：港股通 Screener 選股器總覽 -->
+  <section id="screenerView" class="hidden max-w-[1440px] mx-auto p-4 space-y-4">
+    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">港股通 (Southbound) 階段分析選股器</h2>
+          <p class="text-xs text-slate-500">點擊任意港股通標的，即可進入左側 SATA 評分與右側 30週均線技術圖表</p>
+        </div>
+        <!-- 快捷篩選按鈕 -->
+        <div class="flex flex-wrap gap-2 text-xs font-semibold">
+          <button onclick="filterScreener('ALL')" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white">全部港股通</button>
+          <button onclick="filterScreener('2A')" class="px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200">🔥 Stage 2A (剛突破)</button>
+          <button onclick="filterScreener('HIGH_SATA')" class="px-3 py-1.5 rounded-lg bg-blue-100 text-blue-800 hover:bg-blue-200">⭐ SATA ≥ 8 (極強勢)</button>
+          <button onclick="filterScreener('STAGE2')" class="px-3 py-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200">📈 所有 Stage 2</button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 text-slate-400 uppercase">
+              <th class="py-2.5 px-3">代號</th>
+              <th class="py-2.5 px-3">港股通名稱</th>
+              <th class="py-2.5 px-3 text-right">最新收市價</th>
+              <th class="py-2.5 px-3 text-right">週漲跌幅</th>
+              <th class="py-2.5 px-3 text-center">SATA Score</th>
+              <th class="py-2.5 px-3 text-center">週變化</th>
+              <th class="py-2.5 px-3 text-right">Mansfield RS</th>
+              <th class="py-2.5 px-3 text-center">目前 Stage</th>
+            </tr>
+          </thead>
+          <tbody id="screenerTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 視圖 2：個股深度分析 Dashboard（還原截圖介面） -->
+  <main id="chartView" class="max-w-[1440px] mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+    
+    <!-- 左側欄：SATA Score 與個股資訊 -->
+    <section class="lg:col-span-4 space-y-4">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex items-baseline justify-between mb-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 id="stockTitle" class="text-2xl font-bold text-slate-900">--</h1>
+              <span class="text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded">港股通</span>
+            </div>
+            <p class="text-xs text-slate-400">HKEX Southbound Eligible Stock</p>
+          </div>
+          <div class="text-right">
+            <div id="latestPrice" class="text-xl font-bold">--</div>
+            <div id="priceChange" class="text-xs font-semibold">--</div>
+          </div>
+        </div>
+
+        <!-- SATA Score 0-10 刻度條 -->
+        <div class="mb-4">
+          <div class="flex justify-between items-center text-xs font-semibold text-slate-600 mb-1.5">
+            <span>SATA Score</span>
+            <span id="sataLabel" class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">-- / 10</span>
+          </div>
+          <div id="sataBar" class="grid grid-cols-11 gap-1 text-center text-xs font-bold"></div>
+        </div>
+
+        <!-- 三大評級方塊 -->
+        <div class="grid grid-cols-3 gap-2 mb-4 text-center">
+          <div class="p-2.5 rounded-lg bg-emerald-100 text-emerald-900">
+            <div class="text-[11px] opacity-75">Rating</div>
+            <div id="ratingVal" class="text-base font-extrabold my-0.5">--%</div>
+            <div id="ratingTag" class="text-[10px] font-bold uppercase">--</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-amber-100 text-amber-900">
+            <div class="text-[11px] opacity-75">Stage 階段</div>
+            <div id="stageVal" class="text-base font-extrabold my-0.5">--</div>
+            <div class="text-[10px] font-bold">WEEKLY</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-sky-100 text-sky-900">
+            <div class="text-[11px] opacity-75">Mansfield RS</div>
+            <div id="mrsVal" class="text-base font-extrabold my-0.5">--</div>
+            <div class="text-[10px] font-bold">VS ^HSI</div>
+          </div>
+        </div>
+
+        <!-- 動態文字解說 -->
+        <p id="sataSummary" class="text-xs text-slate-600 leading-relaxed mb-4 bg-slate-50 p-3 rounded-lg border border-slate-100"></p>
+
+        <!-- 個股屬性表格 -->
+        <div class="text-xs border-t border-slate-100 pt-3 space-y-2">
+          <div class="flex justify-between"><span class="text-slate-400">股票代號 (Ticker)</span><span id="infoTicker" class="font-semibold">--</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">交易資格 (Eligibility)</span><span class="font-semibold text-emerald-700">滬港通 / 深港通 (港股通標的)</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">基準指數 (Benchmark)</span><span class="font-semibold">恒生指數 (^HSI)</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">交易所 (Exchange)</span><span class="font-semibold">HKEX</span></div>
+        </div>
+      </div>
+
+      <!-- 最近 6 週歷史狀態表 -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <h2 class="text-xs font-bold text-slate-700 mb-2">近期週線數據追蹤</h2>
+        <table class="w-full text-xs text-center">
+          <thead>
+            <tr class="text-slate-400 border-b border-slate-100">
+              <th class="py-1.5 text-left">週期 (Week)</th>
+              <th class="py-1.5">Mansfield RS</th>
+              <th class="py-1.5">SATA Score</th>
+              <th class="py-1.5">Stage</th>
+            </tr>
+          </thead>
+          <tbody id="historyTableBody" class="divide-y divide-slate-50"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 右側欄：多層同步技術圖表 -->
+    <section class="lg:col-span-8 bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 text-xs">
+        <div class="font-bold text-slate-700">週線圖 (Weekly) • 藍線為 30週移動平均線 (30W MA)</div>
+        <div class="flex items-center gap-3">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 inline-block bg-blue-500 rounded-full"></span> 30W MA</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 inline-block bg-emerald-500 rounded-full"></span> 強勢 (SATA ≥ 7)</span>
+        </div>
+      </div>
+
+      <div id="mainChart" class="w-full h-[360px] mt-2"></div>
+      <div class="text-[11px] font-semibold text-slate-400 mt-2">Mansfield Relative Strength (對比恒生指數 ^HSI)</div>
+      <div id="rsChart" class="w-full h-[120px]"></div>
+      <div class="text-[11px] font-semibold text-slate-400 mt-2">SATA Score 歷史評分 (0 - 10)</div>
+      <div id="sataChart" class="w-full h-[100px]"></div>
+    </section>
+
+  </main>
+
+  <script>
+    let allStocksData = {};
+    let stockArray = [];
+
+    function getSataColor(score) {
+      if (score >= 7) return "bg-emerald-500 text-white";
+      if (score >= 4) return "bg-amber-400 text-slate-900";
+      return "bg-rose-500 text-white";
+    }
+
+    function switchView(view) {
+      const chartView = document.getElementById('chartView');
+      const screenerView = document.getElementById('screenerView');
+      const navChart = document.getElementById('navChart');
+      const navScreener = document.getElementById('navScreener');
+
+      if (view === 'screener') {
+        chartView.classList.add('hidden');
+        screenerView.classList.remove('hidden');
+        navScreener.classList.add('text-blue-600', 'border-b-2', 'border-blue-600');
+        navChart.classList.remove('text-blue-600', 'border-b-2', 'border-blue-600');
+      } else {
+        screenerView.classList.add('hidden');
+        chartView.classList.remove('hidden');
+        navChart.classList.add('text-blue-600', 'border-b-2', 'border-blue-600');
+        navScreener.classList.remove('text-blue-600', 'border-b-2', 'border-blue-600');
+      }
+    }
+
+    async function init() {
+      try {
+        const res = await fetch('./data/stocks.json');
+        allStocksData = await res.json();
+        stockArray = Object.values(allStocksData).sort((a, b) => b.sata_score - a.sata_score || b.mrs - a.mrs);
+        document.getElementById('stockCountBadge').textContent = `${stockArray.length} 隻`;
+
+        setupSearch();
+        filterScreener('ALL');
+
+        // 預設顯示榜首或 0700.HK
+        const defaultTicker = allStocksData['0700.HK'] ? '0700.HK' : stockArray[0]?.ticker;
+        if (defaultTicker) renderStock(defaultTicker);
+      } catch (err) {
+        alert("請先在 GitHub Actions 執行更新腳本以生成港股通數據 (data/stocks.json)。");
+      }
+    }
+
+    function setupSearch() {
+      const input = document.getElementById('searchInput');
+      const dropdown = document.getElementById('searchDropdown');
+
+      input.addEventListener('input', () => {
+        const q = input.value.trim().toLowerCase();
+        if (!q) {
+          dropdown.classList.add('hidden');
+          return;
+        }
+        const matches = stockArray.filter(s => s.ticker.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)).slice(0, 15);
+        dropdown.innerHTML = matches.length ? matches.map(s => `
+          <div onclick="selectFromSearch('${s.ticker}')" class="px-3 py-2 hover:bg-blue-50 cursor-pointer flex justify-between items-center border-b border-slate-50">
+            <span><strong class="text-slate-800">${s.ticker}</strong> ${s.name}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${getSataColor(s.sata_score)}">SATA ${s.sata_score}</span>
+          </div>
+        `).join('') : '<div class="p-3 text-slate-400">找不到符合的港股通標的</div>';
+        dropdown.classList.remove('hidden');
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) dropdown.classList.add('hidden');
+      });
+    }
+
+    function selectFromSearch(ticker) {
+      document.getElementById('searchDropdown').classList.add('hidden');
+      document.getElementById('searchInput').value = '';
+      switchView('chart');
+      renderStock(ticker);
+    }
+
+    function filterScreener(mode) {
+      let filtered = stockArray;
+      if (mode === '2A') filtered = stockArray.filter(s => s.stage === '2A');
+      else if (mode === 'HIGH_SATA') filtered = stockArray.filter(s => s.sata_score >= 8);
+      else if (mode === 'STAGE2') filtered = stockArray.filter(s => s.stage.startsWith('2'));
+
+      const tbody = document.getElementById('screenerTableBody');
+      tbody.innerHTML = filtered.map(s => `
+        <tr onclick="selectFromSearch('${s.ticker}')" class="hover:bg-blue-50/60 cursor-pointer transition">
+          <td class="py-2.5 px-3 font-bold text-blue-600">${s.ticker}</td>
+          <td class="py-2.5 px-3 font-semibold text-slate-800">${s.name}</td>
+          <td class="py-2.5 px-3 text-right font-mono">HK$ ${s.latest_price.toFixed(2)}</td>
+          <td class="py-2.5 px-3 text-right font-semibold ${s.change_pct >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${s.change_pct >= 0 ? '+' : ''}${s.change_pct}%</td>
+          <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded font-bold ${getSataColor(s.sata_score)}">${s.sata_score} / 10</span></td>
+          <td class="py-2.5 px-3 text-center font-semibold ${s.sata_diff > 0 ? 'text-emerald-600' : (s.sata_diff < 0 ? 'text-rose-500' : 'text-slate-400')}">${s.sata_diff > 0 ? '+' + s.sata_diff : s.sata_diff}</td>
+          <td class="py-2.5 px-3 text-right font-semibold ${s.mrs >= 0 ? 'text-emerald-600' : 'text-rose-500'}">${s.mrs}</td>
+          <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-bold">Stage ${s.stage}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    function renderStock(ticker) {
+      const data = allStocksData[ticker];
+      const latest = data.chart_data[data.chart_data.length - 1];
+
+      document.getElementById('stockTitle').textContent = `${data.ticker} ${data.name}`;
+      document.getElementById('latestPrice').textContent = `HK$ ${data.latest_price.toFixed(2)}`;
+      const chgEl = document.getElementById('priceChange');
+      chgEl.textContent = `${data.change_pct >= 0 ? '+' : ''}${data.change_pct}% (週變動)`;
+      chgEl.className = `text-xs font-semibold ${data.change_pct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+
+      document.getElementById('sataLabel').textContent = `${data.sata_score} / 10`;
+      const bar = document.getElementById('sataBar');
+      bar.innerHTML = '';
+      for (let i = 0; i <= 10; i++) {
+        const cell = document.createElement('div');
+        cell.textContent = i;
+        const active = i === data.sata_score;
+        cell.className = `py-1 rounded sata-cell ${active ? getSataColor(i) + ' ring-2 ring-slate-800 scale-110' : 'bg-slate-100 text-slate-400'}`;
+        bar.appendChild(cell);
+      }
+
+      document.getElementById('ratingVal').textContent = `${data.rating_pct}%`;
+      document.getElementById('ratingTag').textContent = data.sata_score >= 7 ? 'STRONG' : (data.sata_score >= 4 ? 'NEUTRAL' : 'WEAK');
+      document.getElementById('stageVal').textContent = `Stage ${latest.stage}`;
+      document.getElementById('mrsVal').textContent = latest.mrs;
+
+      const diffText = data.sata_diff >= 0 ? `上升 +${data.sata_diff}` : `下降 ${data.sata_diff}`;
+      document.getElementById('sataSummary').textContent =
+        `港股通標的 ${data.name} (${data.ticker}) 目前 SATA 技術評分為 ${data.sata_score} 分（滿分 10 分），較上週${diffText} 分，目前處於第 ${latest.stage} 階段。`;
+      document.getElementById('infoTicker').textContent = data.ticker;
+
+      const tbody = document.getElementById('historyTableBody');
+      tbody.innerHTML = data.history_table.map(row => `
+        <tr>
+          <td class="py-1.5 text-left font-medium text-slate-600">${row.time}</td>
+          <td class="py-1.5 font-semibold ${row.mrs >= 0 ? 'text-emerald-600' : 'text-rose-500'}">${row.mrs}</td>
+          <td class="py-1.5"><span class="px-2 py-0.5 rounded font-bold ${getSataColor(row.sata)}">${row.sata}</span></td>
+          <td class="py-1.5"><span class="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-bold">${row.stage}</span></td>
+        </tr>
+      `).join('');
+
+      renderCharts(data.chart_data);
+    }
+
+    function renderCharts(candles) {
+      ['mainChart', 'rsChart', 'sataChart'].forEach(id => document.getElementById(id).innerHTML = '');
+      const commonOptions = {
+        layout: { background: { color: '#ffffff' }, textColor: '#64748b' },
+        grid: { vertLines: { color: '#f1f5f9' }, horzLines: { color: '#f1f5f9' } },
+        timeScale: { borderColor: '#e2e8f0' },
+        rightPriceScale: { borderColor: '#e2e8f0' },
+      };
+
+      const mainChart = LightweightCharts.createChart(document.getElementById('mainChart'), commonOptions);
+      const candleSeries = mainChart.addCandlestickSeries({
+        upColor: '#10b981', downColor: '#ef4444', borderVisible: false, wickUpColor: '#10b981', wickDownColor: '#ef4444'
+      });
+      candleSeries.setData(candles.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+
+      const maSeries = mainChart.addLineSeries({ color: '#3b82f6', lineWidth: 2 });
+      maSeries.setData(candles.filter(d => d.ma30 !== null).map(d => ({ time: d.time, value: d.ma30 })));
+
+      const rsChart = LightweightCharts.createChart(document.getElementById('rsChart'), commonOptions);
+      const rsSeries = rsChart.addBaselineSeries({
+        baseValue: { type: 'price', price: 0 },
+        topLineColor: '#10b981', topFillColor1: 'rgba(16, 185, 129, 0.2)', topFillColor2: 'rgba(16, 185, 129, 0.02)',
+        bottomLineColor: '#ef4444', bottomFillColor1: 'rgba(239, 68, 68, 0.02)', bottomFillColor2: 'rgba(239, 68, 68, 0.2)',
+      });
+      rsSeries.setData(candles.map(d => ({ time: d.time, value: d.mrs })));
+
+      const sataChart = LightweightCharts.createChart(document.getElementById('sataChart'), commonOptions);
+      const sataSeries = sataChart.addLineSeries({ color: '#475569', lineWidth: 2 });
+      sataSeries.setData(candles.map(d => ({ time: d.time, value: d.sata })));
+
+      [mainChart, rsChart, sataChart].forEach(c => c.timeScale().fitContent());
+    }
+
+    init();
+  </script>
+</body>
+</html>
