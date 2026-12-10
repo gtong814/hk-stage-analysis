@@ -29,32 +29,36 @@ FALLBACK_STOCKS = [
     {"ticker": "0291.HK", "name": "華潤啤酒"}, {"ticker": "9633.HK", "name": "農夫山泉"},
 ]
 
+import akshare as ak
+
 def get_southbound_list():
-    """從港交所抓取最新港股通名單，失敗時回退至備用核心名單"""
+    """透過 AkShare 獲取完整港股通（滬深港通南向）成分股名單"""
     try:
-        headers = {"User-Agent": "Mozilla/5.0"}
-        resp = requests.get(HKEX_SOUTHBOUND_URL, headers=headers, timeout=15)
-        if resp.status_code == 200:
-            data = resp.json()
-            stocks = []
-            seen = set()
-            for item in data.get("data", []):
-                code = str(item.get("stockCode", "")).strip().zfill(4)
-                # 排除 5 位數的 ETF/權證或只保留主板 4 位數代碼
-                if len(code) == 5 and code.startswith("0"):
-                    code = code[1:]
-                if code.isdigit() and len(code) <= 4:
-                    ticker = f"{code.zfill(4)}.HK"
-                    name = item.get("stockName", ticker).strip()
-                    if ticker not in seen:
-                        seen.add(ticker)
-                        stocks.append({"ticker": ticker, "name": name})
-            if len(stocks) > 50:
-                print(f"成功從港交所獲取 {len(stocks)} 隻港股通證券！")
-                return stocks
+        # 獲取港股通成分股（包含滬港通與深港通）
+        df_ggt = ak.stock_hk_ggt_components_em()
+        stocks = []
+        seen = set()
+        for _, row in df_ggt.iterrows():
+            code = str(row['代码']).strip().zfill(5)
+            # 港股通股票代碼在東方財富格式為 5 位數（如 00700），轉為 Yahoo Finance 的 4 位數（0700.HK）
+            if code.startswith("0") and len(code) == 5:
+                yf_code = code[1:] + ".HK"
+            else:
+                yf_code = code + ".HK"
+            
+            name = str(row['名称']).strip()
+            if yf_code not in seen:
+                seen.add(yf_code)
+                stocks.append({"ticker": yf_code, "name": name})
+        
+        if len(stocks) > 100:
+            print(f"成功獲取完整港股通名單，共 {len(stocks)} 隻證券！")
+            return stocks
     except Exception as e:
-        print(f"港交所名單抓取失敗 ({e})，改用內建港股通核心名單")
+        print(f"完整名單抓取失敗 ({e})，回退至 30 隻核心名單")
+    
     return FALLBACK_STOCKS
+
 
 def calculate_stage_metrics(df, hsi_close):
     df['MA10'] = df['Close'].rolling(10).mean()
