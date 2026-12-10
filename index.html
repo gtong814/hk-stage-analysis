@@ -209,7 +209,9 @@
 
     async function init() {
       try {
-        const res = await fetch('./data/stocks.json');
+     const res = await fetch(`https://raw.githubusercontent.com/gtong814/hk-stage-analysis/main/data/stocks.json?t=${Date.now()}`);
+
+
         allStocksData = await res.json();
         stockArray = Object.values(allStocksData).sort((a, b) => b.sata_score - a.sata_score || b.mrs - a.mrs);
         document.getElementById('stockCountBadge').textContent = `${stockArray.length} 隻`;
