@@ -1,0 +1,29 @@
+name: Update HK Stock Stage Analysis Data
+
+on:
+  schedule:
+    - cron: '0 9 * * 1-5' # 週一至週五 17:00 HKT 自動執行
+  workflow_dispatch:       # 支援手動一鍵觸發
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Fetch HK Stocks & Calculate SATA
+        run: python scripts/fetch_hk_stocks.py
+      - name: Commit and push updated JSON
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add data/stocks.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update HK stocks data" && git push)
